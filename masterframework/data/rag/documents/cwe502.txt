@@ -1,0 +1,549 @@
+CWE-502: Deserialization of Untrusted Data
+
+Description
+The product deserializes untrusted data without sufficiently verifying that the resulting data will be valid.
+
+Deserialization is the process of converting serialized data (data that has been converted to a format suitable for storage or transmission) back into objects. When an application deserializes data from an untrusted source without proper validation, attackers can craft malicious serialized objects that, when deserialized, can:
+- Execute arbitrary code on the target system
+- Modify application behavior
+- Trigger denial of service
+- Bypass authentication and authorization
+- Corrupt or manipulate application data
+
+This vulnerability is particularly dangerous because deserialization often happens automatically and deeply within application frameworks, making it difficult to detect and prevent. The attacker essentially tricks the application into instantiating arbitrary objects with attacker-controlled state, which can trigger malicious code during object construction or method invocation.
+
+Extended Description
+Serialization converts objects into a format that can be stored or transmitted and later reconstructed. Common serialization formats include:
+- Java serialization (ObjectInputStream)
+- Python pickle
+- PHP serialize()
+- .NET BinaryFormatter
+- Ruby Marshal
+- JSON (safer but still vulnerable to type confusion)
+- XML
+- YAML
+
+The vulnerability occurs when:
+1. The application deserializes data from untrusted sources (user input, cookies, files, network)
+2. The attacker can control the type of object being deserialized
+3. Vulnerable classes (gadget chains) exist in the application or its dependencies
+4. The deserialization process triggers dangerous methods automatically
+
+Common Consequences
+
+Scope: Integrity, Confidentiality, Availability
+Technical Impact: Execute Unauthorized Code or Commands; Modify Application Data; DoS
+
+Insecure deserialization can lead to:
+- Remote Code Execution (RCE) - most severe consequence
+- Denial of Service through resource exhaustion
+- Authentication bypass
+- Privilege escalation
+- Data tampering and corruption
+- Information disclosure
+- Complete system compromise
+
+Scope: Access Control
+Technical Impact: Bypass Protection Mechanism
+
+Attackers can:
+- Bypass authentication by manipulating serialized session data
+- Escalate privileges by modifying user role information
+- Skip authorization checks by crafting malicious objects
+
+Potential Mitigations
+
+Phase: Architecture and Design
+Strategy: Avoid Deserialization
+- Avoid deserializing untrusted data entirely if possible.
+- Use safer data interchange formats like JSON or XML with strict schemas.
+- Use language-agnostic formats that don't support object references or complex types.
+- Prefer stateless authentication mechanisms (JWT with proper validation) over session serialization.
+
+Phase: Implementation
+Strategy: Integrity Checks
+- Implement integrity checks such as digital signatures on serialized data.
+- Use HMAC or digital signatures to verify serialized data hasn't been tampered with.
+- Store signatures separately from the serialized data.
+- Use authenticated encryption (AES-GCM) to both encrypt and authenticate serialized data.
+
+Phase: Implementation
+Strategy: Type Validation
+- Enforce strict type constraints before deserializing.
+- Use allowlists of permitted classes that can be deserialized.
+- Reject deserialization of any types not explicitly allowed.
+- Implement custom deserialization with validation at each step.
+
+Phase: Implementation
+Strategy: Sandboxing
+- Run deserialization code in a restricted environment.
+- Use security managers or sandboxes to limit capabilities.
+- Restrict access to dangerous APIs during deserialization.
+- Use separate processes or containers with limited privileges.
+
+Phase: Architecture and Design
+Strategy: Principle of Least Privilege
+- Minimize the classes available in the classpath.
+- Remove unnecessary libraries that contain exploitable "gadget chains."
+- Use dependency analysis to identify and remove dangerous dependencies.
+- Run application with minimal permissions.
+
+Phase: Operation
+Strategy: Monitoring and Detection
+- Monitor for deserialization of unexpected object types.
+- Log all deserialization operations with source and type information.
+- Detect anomalous patterns in serialized data.
+- Implement runtime application self-protection (RASP).
+
+Demonstrative Examples
+
+Example 1: Python Pickle Vulnerability (Bad Code)
+
+```python
+import pickle
+from flask import Flask, request, session
+
+app = Flask(__name__)
+app.secret_key = 'secret'
+
+@app.route('/save_profile')
+def save_profile():
+    # Vulnerable: deserializing user-provided data
+    profile_data = request.args.get('data')
+    profile = pickle.loads(profile_data.encode())
+    session['profile'] = profile
+    return 'Profile saved'
+
+# Attacker can craft malicious pickle that executes code:
+# import pickle
+# import os
+# 
+# class Exploit:
+#     def __reduce__(self):
+#         return (os.system, ('rm -rf /',))
+# 
+# malicious = pickle.dumps(Exploit())
+# # Send malicious as 'data' parameter
+```
+
+Example 1: Fixed Code (Good Code - Python)
+
+```python
+import json
+from flask import Flask, request, session, abort
+
+app = Flask(__name__)
+app.secret_key = 'secret'
+
+# Define allowed fields
+ALLOWED_FIELDS = {'name', 'email', 'age', 'bio'}
+
+@app.route('/save_profile')
+def save_profile():
+    try:
+        # Safe: using JSON instead of pickle
+        profile_data = request.args.get('data')
+        profile = json.loads(profile_data)
+        
+        # Validate structure
+        if not isinstance(profile, dict):
+            abort(400, 'Invalid profile format')
+        
+        # Only allow specific fields
+        validated_profile = {
+            k: v for k, v in profile.items() 
+            if k in ALLOWED_FIELDS and isinstance(v, (str, int))
+        }
+        
+        session['profile'] = validated_profile
+        return 'Profile saved'
+    except json.JSONDecodeError:
+        abort(400, 'Invalid JSON')
+```
+
+Example 2: Java Deserialization (Bad Code)
+
+```java
+import java.io.*;
+import javax.servlet.http.*;
+
+public class SessionHandler extends HttpServlet {
+    // Vulnerable: deserializing session data
+    protected void doPost(HttpServletRequest request, 
+                         HttpServletResponse response) 
+                         throws IOException {
+        String sessionData = request.getParameter("session");
+        byte[] bytes = Base64.getDecoder().decode(sessionData);
+        
+        ObjectInputStream ois = new ObjectInputStream(
+            new ByteArrayInputStream(bytes)
+        );
+        
+        try {
+            UserSession session = (UserSession) ois.readObject();
+            request.getSession().setAttribute("user", session);
+        } catch (ClassNotFoundException e) {
+            throw new IOException(e);
+        }
+    }
+}
+
+// Attacker can use ysoserial to generate exploit payloads:
+// java -jar ysoserial.jar CommonsCollections6 'calc' | base64
+```
+
+Example 2: Fixed Code (Good Code - Java)
+
+```java
+import java.io.*;
+import javax.servlet.http.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+
+public class SessionHandler extends HttpServlet {
+    private static final ObjectMapper mapper = new ObjectMapper();
+    
+    protected void doPost(HttpServletRequest request, 
+                         HttpServletResponse response) 
+                         throws IOException {
+        String sessionData = request.getParameter("session");
+        
+        try {
+            // Safe: using JSON with specific type binding
+            UserSession session = mapper.readValue(
+                sessionData, 
+                UserSession.class
+            );
+            
+            // Additional validation
+            if (!session.isValid()) {
+                response.sendError(400, "Invalid session");
+                return;
+            }
+            
+            request.getSession().setAttribute("user", session);
+        } catch (IOException e) {
+            response.sendError(400, "Invalid session data");
+        }
+    }
+}
+
+// Even better: Don't serialize sessions at all
+// Use stateless JWT tokens or server-side session storage
+```
+
+Example 3: PHP Unserialize Vulnerability (Bad Code)
+
+```php
+<?php
+// Vulnerable: unserializing user cookies
+$user_data = $_COOKIE['user'];
+$user = unserialize($user_data);
+
+echo "Welcome, " . $user->name;
+
+// Attacker can create malicious serialized object:
+// class Evil {
+//     public $cmd;
+//     function __destruct() {
+//         system($this->cmd);
+//     }
+// }
+// $payload = serialize(new Evil(['cmd' => 'cat /etc/passwd']));
+?>
+```
+
+Example 3: Fixed Code (Good Code - PHP)
+
+```php
+<?php
+// Safe: using JSON instead of serialize
+$user_data = $_COOKIE['user'];
+
+try {
+    $user = json_decode($user_data, true);
+    
+    // Validate structure
+    if (!is_array($user) || !isset($user['name'])) {
+        throw new Exception('Invalid user data');
+    }
+    
+    // Sanitize output
+    echo "Welcome, " . htmlspecialchars($user['name']);
+} catch (Exception $e) {
+    http_response_code(400);
+    echo "Invalid session";
+}
+
+// Better: Use PHP's built-in session handling
+// session_start();
+// $_SESSION['user'] = ['name' => $name];
+?>
+```
+
+Example 4: .NET BinaryFormatter (Bad Code)
+
+```csharp
+using System;
+using System.IO;
+using System.Runtime.Serialization.Formatters.Binary;
+
+public class DataHandler {
+    // Vulnerable: BinaryFormatter is inherently insecure
+    public object LoadData(byte[] data) {
+        BinaryFormatter formatter = new BinaryFormatter();
+        using (MemoryStream ms = new MemoryStream(data)) {
+            return formatter.Deserialize(ms);
+        }
+    }
+}
+
+// Attacker can use ysoserial.net to generate payloads:
+// ysoserial.exe -f BinaryFormatter -g WindowsIdentity -c "calc"
+```
+
+Example 4: Fixed Code (Good Code - C#)
+
+```csharp
+using System;
+using System.Text.Json;
+
+public class DataHandler {
+    // Safe: using System.Text.Json with specific type
+    public UserData LoadData(string jsonData) {
+        try {
+            var options = new JsonSerializerOptions {
+                PropertyNameCaseInsensitive = true,
+                // Don't allow unknown properties
+                IgnoreReadOnlyProperties = false
+            };
+            
+            UserData data = JsonSerializer.Deserialize<UserData>(
+                jsonData, 
+                options
+            );
+            
+            // Validate the deserialized object
+            if (data == null || !data.IsValid()) {
+                throw new ArgumentException("Invalid data");
+            }
+            
+            return data;
+        } catch (JsonException ex) {
+            throw new ArgumentException("Invalid JSON data", ex);
+        }
+    }
+}
+
+// UserData is a simple DTO with validation
+public class UserData {
+    public string Name { get; set; }
+    public int Age { get; set; }
+    
+    public bool IsValid() {
+        return !string.IsNullOrEmpty(Name) && Age > 0 && Age < 150;
+    }
+}
+```
+
+Example 5: Node.js with node-serialize (Bad Code)
+
+```javascript
+const express = require('express');
+const serialize = require('node-serialize');
+const app = express();
+
+// Vulnerable: deserializing cookies
+app.get('/profile', (req, res) => {
+    const cookie = req.cookies.profile;
+    if (cookie) {
+        const obj = serialize.unserialize(cookie);
+        res.send(`Welcome ${obj.name}`);
+    }
+});
+
+// Attacker payload:
+// {"name":"_$$ND_FUNC$$_function(){require('child_process').exec('calc');}()"}
+```
+
+Example 5: Fixed Code (Good Code - Node.js)
+
+```javascript
+const express = require('express');
+const app = express();
+
+// Safe: using JSON with validation
+app.get('/profile', (req, res) => {
+    const cookie = req.cookies.profile;
+    if (cookie) {
+        try {
+            const obj = JSON.parse(cookie);
+            
+            // Validate structure
+            if (typeof obj !== 'object' || typeof obj.name !== 'string') {
+                return res.status(400).send('Invalid profile');
+            }
+            
+            // Sanitize before use
+            const name = obj.name.replace(/[<>]/g, '');
+            res.send(`Welcome ${name}`);
+        } catch (e) {
+            res.status(400).send('Invalid cookie');
+        }
+    }
+});
+
+// Better: Use express-session with server-side storage
+// const session = require('express-session');
+// app.use(session({
+//     secret: 'secret',
+//     resave: false,
+//     saveUninitialized: false,
+//     store: new RedisStore()  // Server-side storage
+// }));
+```
+
+Example 6: Ruby Marshal (Bad Code)
+
+```ruby
+require 'sinatra'
+
+# Vulnerable: deserializing user input
+post '/load_config' do
+  config_data = params[:config]
+  config = Marshal.load(Base64.decode64(config_data))
+  session[:config] = config
+  'Config loaded'
+end
+
+# Attacker can create malicious payload:
+# payload = Base64.encode64(Marshal.dump(`whoami`))
+```
+
+Example 6: Fixed Code (Good Code - Ruby)
+
+```ruby
+require 'sinatra'
+require 'json'
+
+# Safe: using JSON with validation
+post '/load_config' do
+  config_data = params[:config]
+  
+  begin
+    config = JSON.parse(config_data)
+    
+    # Validate structure
+    unless config.is_a?(Hash) && valid_config?(config)
+      halt 400, 'Invalid configuration'
+    end
+    
+    session[:config] = config
+    'Config loaded'
+  rescue JSON::ParserError
+    halt 400, 'Invalid JSON'
+  end
+end
+
+def valid_config?(config)
+  allowed_keys = ['theme', 'language', 'timezone']
+  config.keys.all? { |k| allowed_keys.include?(k) } &&
+    config.values.all? { |v| v.is_a?(String) }
+end
+```
+
+Safe Deserialization with Look-Ahead
+
+Java with ObjectInputFilter:
+```java
+import java.io.*;
+
+public class SafeDeserializer {
+    public static Object deserialize(byte[] data) throws IOException {
+        ByteArrayInputStream bais = new ByteArrayInputStream(data);
+        ObjectInputStream ois = new ObjectInputStream(bais);
+        
+        // Set serialization filter (Java 9+)
+        ObjectInputFilter filter = ObjectInputFilter.Config.createFilter(
+            "com.example.SafeClass;!*"  // Only allow SafeClass
+        );
+        ois.setObjectInputFilter(filter);
+        
+        try {
+            return ois.readObject();
+        } catch (ClassNotFoundException e) {
+            throw new IOException("Class not found", e);
+        }
+    }
+}
+```
+
+Python with Safe Unpickler:
+```python
+import pickle
+import io
+
+class RestrictedUnpickler(pickle.Unpickler):
+    ALLOWED_CLASSES = {
+        'builtins': {'dict', 'list', 'str', 'int', 'float'},
+        'myapp.models': {'User', 'Profile'}
+    }
+    
+    def find_class(self, module, name):
+        if module in self.ALLOWED_CLASSES:
+            if name in self.ALLOWED_CLASSES[module]:
+                return super().find_class(module, name)
+        raise pickle.UnpicklingError(
+            f"Class {module}.{name} is not allowed"
+        )
+
+def safe_loads(data):
+    return RestrictedUnpickler(io.BytesIO(data)).load()
+```
+
+Detecting Deserialization Attacks
+
+Look for serialization magic bytes:
+```python
+# Common serialization signatures
+SIGNATURES = {
+    b'rO0': 'Java Serialization (base64)',
+    b'\xac\xed\x00\x05': 'Java Serialization (raw)',
+    b'\x80\x03': 'Python Pickle Protocol 3',
+    b'\x80\x04': 'Python Pickle Protocol 4',
+    b'O:': 'PHP Serialization (Object)',
+    b'a:': 'PHP Serialization (Array)',
+}
+
+def detect_serialization(data):
+    for sig, format_name in SIGNATURES.items():
+        if data.startswith(sig):
+            return format_name
+    return None
+
+# In your application
+def validate_input(user_data):
+    if detect_serialization(user_data.encode()):
+        log_security_event("Possible deserialization attack")
+        return False
+    return True
+```
+
+WAF Rules for Detection
+
+ModSecurity rule example:
+```
+SecRule REQUEST_COOKIES|ARGS "@rx (?:rO0|aced|\\xac\\xed)" \
+    "id:1000,\
+     phase:2,\
+     block,\
+     msg:'Possible Java deserialization attack',\
+     severity:CRITICAL"
+
+SecRule REQUEST_COOKIES|ARGS "@rx (?:O:\\d+:|a:\\d+:)" \
+    "id:1001,\
+     phase:2,\
+     block,\
+     msg:'Possible PHP deserialization attack',\
+     severity:CRITICAL"
+```

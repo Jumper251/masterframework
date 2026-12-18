@@ -1,0 +1,325 @@
+CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')
+
+Description
+The product constructs all or part of an SQL command using externally-influenced input from an upstream component, but it does not neutralize or incorrectly neutralizes special elements that could modify the intended SQL command when it is sent to a downstream component.
+
+Without sufficient removal or quoting of SQL syntax in user-controllable inputs, the generated SQL query can cause those inputs to be interpreted as SQL instead of ordinary user data. This can be used to alter query logic to bypass security checks, or to insert additional statements that modify the back-end database, possibly including execution of system commands.
+
+SQL injection has become a common issue with database-driven web sites. The flaw is easily detected and easily exploited, and as such, any site or software package with even a minimal user base is likely to be subject to an attempted attack of this kind.
+
+Types of SQL Injection
+
+Classic SQL Injection
+The attacker modifies the SQL query by injecting malicious SQL code through user inputs.
+
+Blind SQL Injection
+The attacker asks the database true/false questions and determines the answer based on the application's response. Useful when error messages are suppressed.
+
+Time-Based Blind SQL Injection
+The attacker uses database functions to cause delays, observing response times to infer information.
+
+Union-Based SQL Injection
+The attacker uses the UNION SQL operator to combine results from multiple SELECT statements.
+
+Error-Based SQL Injection
+The attacker triggers errors that reveal information about the database structure.
+
+Second-Order SQL Injection
+Malicious data stored in the database is later used in SQL queries without proper sanitization.
+
+Common Consequences
+
+Scope: Confidentiality
+Technical Impact: Read Application Data
+
+SQL Injection can allow attackers to read sensitive data from the database, including:
+- User credentials (usernames, passwords)
+- Personal information (SSN, credit cards, addresses)
+- Business-critical data
+- System information
+
+Scope: Integrity
+Technical Impact: Modify Application Data
+
+Attackers can:
+- Modify or delete database records
+- Insert malicious data
+- Change application logic stored in the database
+- Modify access controls
+
+Scope: Authorization, Access Control
+Technical Impact: Bypass Protection Mechanism
+
+SQL Injection can be used to:
+- Bypass authentication mechanisms
+- Bypass authorization checks
+- Escalate privileges
+
+Scope: Integrity, Confidentiality, Availability
+Technical Impact: Execute Unauthorized Code or Commands
+
+In some databases, SQL Injection can lead to:
+- Operating system command execution (e.g., xp_cmdshell in SQL Server)
+- File system access
+- Network connections to other systems
+- Complete system compromise
+
+Potential Mitigations
+
+Phase: Architecture and Design
+Strategy: Libraries or Frameworks
+- Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
+- Use an object-relational mapping (ORM) library such as Hibernate, SQLAlchemy, or Entity Framework that generates parameterized queries.
+
+Phase: Implementation
+Strategy: Parameterization (Primary Defense)
+- Use parameterized queries (also known as prepared statements or bound parameters).
+- This is the most effective way to prevent SQL injection.
+- Parameterized queries separate SQL code from data, ensuring user input is always treated as data, never as SQL code.
+
+Phase: Implementation
+Strategy: Input Validation
+- Assume all input is malicious. Use an "accept known good" input validation strategy.
+- Validate input against a strict allowlist of acceptable characters, patterns, and formats.
+- For numeric inputs, verify that the input is actually a number and within expected ranges.
+- For string inputs, validate length, character set, and format.
+
+Phase: Implementation
+Strategy: Output Encoding
+- While parameterized queries should be the primary defense, if you must construct dynamic SQL, properly escape special characters:
+  * Use database-specific escaping functions
+  * Be aware that escaping alone is error-prone and should be a secondary defense
+
+Phase: Implementation
+Strategy: Least Privilege
+- Run the application with the minimum database privileges necessary.
+- Use separate accounts for different application functions.
+- Never use admin/root database accounts for application queries.
+- Restrict permissions to only the required operations (SELECT, INSERT, UPDATE, DELETE).
+- Deny access to system tables and stored procedures unless absolutely necessary.
+
+Phase: Architecture and Design
+Strategy: Enforcement by Conversion
+- When the set of acceptable objects is limited or known, create a mapping from a set of fixed input values (such as numeric IDs) to the actual SQL identifiers.
+- Use this mapping to restrict user input to safe, pre-defined values.
+
+Phase: Implementation, Operation
+- Enable database query logging to detect anomalous queries.
+- Implement Web Application Firewalls (WAF) with SQL injection detection rules.
+- Use database activity monitoring tools.
+- Regularly review and audit database access logs.
+
+Demonstrative Examples
+
+Example 1: Classic SQL Injection (Bad Code - Python)
+
+```python
+import sqlite3
+
+def get_user(username, password):
+    conn = sqlite3.connect('users.db')
+    cursor = conn.cursor()
+    
+    # Vulnerable: directly concatenating user input into SQL query
+    query = f"SELECT * FROM users WHERE username = '{username}' AND password = '{password}'"
+    cursor.execute(query)
+    
+    user = cursor.fetchone()
+    conn.close()
+    return user
+
+# Attacker inputs:
+# username: admin' --
+# password: anything
+# Resulting query: SELECT * FROM users WHERE username = 'admin' --' AND password = 'anything'
+# The -- comments out the password check, allowing bypass
+```
+
+Example 1: Fixed Code (Good Code - Python)
+
+```python
+import sqlite3
+
+def get_user(username, password):
+    conn = sqlite3.connect('users.db')
+    cursor = conn.cursor()
+    
+    # Safe: using parameterized query
+    query = "SELECT * FROM users WHERE username = ? AND password = ?"
+    cursor.execute(query, (username, password))
+    
+    user = cursor.fetchone()
+    conn.close()
+    return user
+```
+
+Example 2: SQL Injection in PHP (Bad Code)
+
+```php
+<?php
+$username = $_POST['username'];
+$password = $_POST['password'];
+
+// Vulnerable
+$query = "SELECT * FROM users WHERE username = '$username' AND password = '$password'";
+$result = mysqli_query($conn, $query);
+
+if (mysqli_num_rows($result) > 0) {
+    echo "Login successful";
+} else {
+    echo "Login failed";
+}
+?>
+```
+
+Example 2: Fixed Code (Good Code - PHP with PDO)
+
+```php
+<?php
+$username = $_POST['username'];
+$password = $_POST['password'];
+
+// Safe: using prepared statements
+$stmt = $pdo->prepare("SELECT * FROM users WHERE username = :username AND password = :password");
+$stmt->execute(['username' => $username, 'password' => $password]);
+
+if ($stmt->rowCount() > 0) {
+    echo "Login successful";
+} else {
+    echo "Login failed";
+}
+?>
+```
+
+Example 3: Node.js SQL Injection (Bad Code)
+
+```javascript
+const mysql = require('mysql');
+const connection = mysql.createConnection({/*config*/});
+
+app.post('/login', (req, res) => {
+    const username = req.body.username;
+    const password = req.body.password;
+    
+    // Vulnerable
+    const query = `SELECT * FROM users WHERE username = '${username}' AND password = '${password}'`;
+    
+    connection.query(query, (error, results) => {
+        if (results.length > 0) {
+            res.send('Login successful');
+        } else {
+            res.send('Login failed');
+        }
+    });
+});
+```
+
+Example 3: Fixed Code (Good Code - Node.js)
+
+```javascript
+const mysql = require('mysql');
+const connection = mysql.createConnection({/*config*/});
+
+app.post('/login', (req, res) => {
+    const username = req.body.username;
+    const password = req.body.password;
+    
+    // Safe: using parameterized query
+    const query = 'SELECT * FROM users WHERE username = ? AND password = ?';
+    
+    connection.query(query, [username, password], (error, results) => {
+        if (error) {
+            res.status(500).send('Database error');
+            return;
+        }
+        if (results.length > 0) {
+            res.send('Login successful');
+        } else {
+            res.send('Login failed');
+        }
+    });
+});
+```
+
+Example 4: Java SQL Injection (Bad Code)
+
+```java
+String username = request.getParameter("username");
+String password = request.getParameter("password");
+
+// Vulnerable
+String query = "SELECT * FROM users WHERE username = '" + username + 
+               "' AND password = '" + password + "'";
+Statement stmt = connection.createStatement();
+ResultSet rs = stmt.executeQuery(query);
+```
+
+Example 4: Fixed Code (Good Code - Java)
+
+```java
+String username = request.getParameter("username");
+String password = request.getParameter("password");
+
+// Safe: using PreparedStatement
+String query = "SELECT * FROM users WHERE username = ? AND password = ?";
+PreparedStatement pstmt = connection.prepareStatement(query);
+pstmt.setString(1, username);
+pstmt.setString(2, password);
+ResultSet rs = pstmt.executeQuery();
+```
+
+Example 5: Dynamic Column Names (Risky Pattern)
+
+```python
+# Sometimes you need dynamic table/column names
+# Parameterized queries don't work for identifiers
+
+def get_data_bad(table_name, column_name):
+    # Dangerous: no validation
+    query = f"SELECT {column_name} FROM {table_name}"
+    cursor.execute(query)
+    return cursor.fetchall()
+
+def get_data_safe(table_name, column_name):
+    # Safe: validate against allowlist
+    allowed_tables = ['users', 'products', 'orders']
+    allowed_columns = ['id', 'name', 'email', 'price']
+    
+    if table_name not in allowed_tables:
+        raise ValueError("Invalid table name")
+    if column_name not in allowed_columns:
+        raise ValueError("Invalid column name")
+    
+    # Now safe to use in query
+    query = f"SELECT {column_name} FROM {table_name}"
+    cursor.execute(query)
+    return cursor.fetchall()
+```
+
+Example 6: ORM Usage (Good Practice - SQLAlchemy)
+
+```python
+from sqlalchemy import create_engine, Column, Integer, String
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker
+
+Base = declarative_base()
+
+class User(Base):
+    __tablename__ = 'users'
+    id = Column(Integer, primary_key=True)
+    username = Column(String)
+    password = Column(String)
+
+engine = create_engine('sqlite:///users.db')
+Session = sessionmaker(bind=engine)
+session = Session()
+
+def get_user_safe(username, password):
+    # Safe: ORM automatically handles parameterization
+    user = session.query(User).filter_by(
+        username=username,
+        password=password
+    ).first()
+    return user
+```

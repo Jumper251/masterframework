@@ -1,0 +1,295 @@
+CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')
+
+Description
+The product does not neutralize or incorrectly neutralizes user-controllable input before it is placed in output that is used as a web page that is served to other users.
+
+Cross-site scripting (XSS) vulnerabilities occur when:
+
+1. Data enters a web application through an untrusted source (most frequently a web request).
+2. The data is included in dynamic content that is sent to a web user without being validated for malicious content.
+
+The malicious content sent to the web browser often takes the form of a JavaScript segment, but may also include HTML, Flash, or any other type of code that the browser may execute. The variety of attacks based on XSS is almost limitless, but commonly includes transmitting private data like cookies or other session information to the attacker, redirecting the victim to web content controlled by the attacker, or performing other malicious operations on the user's machine under the guise of the vulnerable site.
+
+Types of XSS
+
+Reflected XSS (Non-Persistent)
+The application or API includes unvalidated and unescaped user input as part of HTML output. A successful attack can allow the attacker to execute arbitrary HTML and JavaScript in the victim's browser. Typically, the user will need to interact with some malicious link that points to an attacker-controlled page.
+
+Stored XSS (Persistent)
+The application or API stores unsanitized user input that is viewed at a later time by another user or administrator. Stored XSS is often considered a high or critical risk.
+
+DOM-Based XSS
+JavaScript frameworks, single-page applications, and APIs that dynamically include attacker-controllable data to a page are vulnerable to DOM XSS. Ideally, the application would not send attacker-controllable data to unsafe JavaScript APIs.
+
+Common Consequences
+
+Scope: Confidentiality, Integrity, Availability, Access Control
+Technical Impact: Execute Unauthorized Code or Commands; Bypass Protection Mechanism; Read Application Data; Modify Application Data
+
+XSS can lead to:
+- Theft of authentication cookies/tokens, allowing account hijacking
+- Capture of sensitive information (keystrokes, form data)
+- Phishing attacks by displaying fake login forms
+- Website defacement
+- Malware distribution
+- Unauthorized actions performed on behalf of the victim
+- Browser exploitation and system compromise
+
+Potential Mitigations
+
+Phase: Architecture and Design
+Strategy: Libraries or Frameworks
+- Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
+- Examples include React.js (with JSX auto-escaping), Angular (with template sanitization), Vue.js (with v-html restrictions).
+- Understand the limitations of each framework's XSS protection and handle edge cases appropriately.
+
+Phase: Architecture and Design  
+Strategy: Output Encoding
+- For any security checks that are performed on the client side, ensure that these checks are duplicated on the server side to avoid CWE-602.
+- Use Content Security Policy (CSP) as a defense-in-depth measure to reduce XSS impact.
+
+Phase: Implementation
+Strategy: Output Encoding
+- Encode all output data based on the context where it will be used:
+  * HTML Context: Use HTML entity encoding
+  * JavaScript Context: Use JavaScript encoding  
+  * CSS Context: Use CSS encoding
+  * URL Context: Use URL encoding
+- Never insert untrusted data except in allowed locations.
+
+Phase: Implementation
+Strategy: Input Validation
+- Assume all input is malicious. Use an "accept known good" input validation strategy.
+- Validate input against a strict allowlist of acceptable characters, formats, and lengths.
+- Reject any input that does not strictly conform to specifications.
+
+Phase: Implementation
+- Use the HttpOnly flag for cookies containing sensitive data to prevent access via JavaScript.
+- Implement Content Security Policy (CSP) headers to restrict sources of executable scripts.
+- Use X-XSS-Protection header (though deprecated in favor of CSP).
+
+Demonstrative Examples
+
+Example 1: Reflected XSS (Bad Code - Python Flask)
+
+```python
+from flask import Flask, request
+
+app = Flask(__name__)
+
+@app.route('/search')
+def search():
+    query = request.args.get('q', '')
+    # Vulnerable: directly embedding user input in HTML
+    return f'''
+    <html>
+        <h1>Search Results for: {query}</h1>
+        <p>Your search for "{query}" returned no results.</p>
+    </html>
+    '''
+```
+
+An attacker could craft a URL like:
+`/search?q=<script>alert(document.cookie)</script>`
+
+Example 1: Fixed Code (Good Code - Python Flask)
+
+```python
+from flask import Flask, request, render_template_string, escape
+
+app = Flask(__name__)
+
+@app.route('/search')
+def search():
+    query = request.args.get('q', '')
+    # Safe: using Jinja2 auto-escaping
+    template = '''
+    <html>
+        <h1>Search Results for: {{ query }}</h1>
+        <p>Your search for "{{ query }}" returned no results.</p>
+    </html>
+    '''
+    return render_template_string(template, query=query)
+```
+
+Example 2: Stored XSS (Bad Code - PHP)
+
+```php
+<?php
+// Save comment to database
+$comment = $_POST['comment'];
+$stmt = $db->prepare("INSERT INTO comments (text) VALUES (?)");
+$stmt->execute([$comment]);
+
+// Display comments - VULNERABLE
+$comments = $db->query("SELECT text FROM comments")->fetchAll();
+foreach ($comments as $comment) {
+    echo "<div class='comment'>" . $comment['text'] . "</div>";
+}
+?>
+```
+
+Example 2: Fixed Code (Good Code - PHP)
+
+```php
+<?php
+// Save comment to database (already parameterized - safe from SQL injection)
+$comment = $_POST['comment'];
+$stmt = $db->prepare("INSERT INTO comments (text) VALUES (?)");
+$stmt->execute([$comment]);
+
+// Display comments - SAFE with HTML encoding
+$comments = $db->query("SELECT text FROM comments")->fetchAll();
+foreach ($comments as $comment) {
+    echo "<div class='comment'>" . htmlspecialchars($comment['text'], ENT_QUOTES, 'UTF-8') . "</div>";
+}
+?>
+```
+
+Example 3: DOM-Based XSS (Bad Code - JavaScript)
+
+```javascript
+// Vulnerable: directly using user input in innerHTML
+function displayWelcome() {
+    const name = location.hash.substring(1);
+    document.getElementById('welcome').innerHTML = 'Welcome ' + name;
+}
+```
+
+An attacker could create a URL like:
+`http://example.com/page#<img src=x onerror=alert(document.cookie)>`
+
+Example 3: Fixed Code (Good Code - JavaScript)
+
+```javascript
+// Safe: using textContent instead of innerHTML
+function displayWelcome() {
+    const name = location.hash.substring(1);
+    // textContent automatically escapes HTML
+    document.getElementById('welcome').textContent = 'Welcome ' + name;
+}
+
+// Alternative: using a library like DOMPurify
+function displayWelcomeWithHTML() {
+    const name = location.hash.substring(1);
+    const clean = DOMPurify.sanitize(name);
+    document.getElementById('welcome').innerHTML = 'Welcome ' + clean;
+}
+```
+
+Example 4: React XSS (Bad Code)
+
+```javascript
+function UserProfile({ bio }) {
+    // Vulnerable: dangerouslySetInnerHTML bypasses React's XSS protection
+    return (
+        <div dangerouslySetInnerHTML={{__html: bio}} />
+    );
+}
+```
+
+Example 4: Fixed Code (Good Code - React)
+
+```javascript
+function UserProfile({ bio }) {
+    // Safe: React automatically escapes content
+    return <div>{bio}</div>;
+}
+
+// If HTML is needed, sanitize first
+import DOMPurify from 'dompurify';
+
+function UserProfileWithHTML({ bio }) {
+    const sanitizedBio = DOMPurify.sanitize(bio);
+    return (
+        <div dangerouslySetInnerHTML={{__html: sanitizedBio}} />
+    );
+}
+```
+
+Example 5: Node.js/Express (Bad Code)
+
+```javascript
+app.get('/profile', (req, res) => {
+    const username = req.query.username;
+    // Vulnerable: directly embedding in HTML
+    res.send(`<h1>Profile: ${username}</h1>`);
+});
+```
+
+Example 5: Fixed Code (Good Code - Node.js with EJS)
+
+```javascript
+app.get('/profile', (req, res) => {
+    const username = req.query.username;
+    // Safe: using template engine with auto-escaping
+    res.render('profile', { username: username });
+});
+
+// In profile.ejs template:
+// <h1>Profile: <%= username %></h1>
+// The <%= %> syntax auto-escapes HTML
+```
+
+Content Security Policy Example
+
+```html
+<!-- Add CSP header to restrict script sources -->
+<meta http-equiv="Content-Security-Policy" 
+      content="default-src 'self'; 
+               script-src 'self' https://trusted-cdn.com; 
+               object-src 'none'; 
+               base-uri 'self';">
+```
+
+Or via HTTP header:
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' https://trusted-cdn.com; object-src 'none'
+```
+
+Common XSS Payloads (For Testing)
+
+```html
+<!-- Basic alert -->
+<script>alert('XSS')</script>
+
+<!-- Image tag with onerror -->
+<img src=x onerror=alert('XSS')>
+
+<!-- SVG with JavaScript -->
+<svg onload=alert('XSS')>
+
+<!-- Link with JavaScript protocol -->
+<a href="javascript:alert('XSS')">Click</a>
+
+<!-- Event handler -->
+<body onload=alert('XSS')>
+
+<!-- Bypassing filters -->
+<img src=x oneonerrorrror=alert('XSS')>
+<ScRiPt>alert('XSS')</ScRiPt>
+```
+
+Context-Specific Encoding
+
+HTML Context:
+```
+< becomes &lt;
+> becomes &gt;
+& becomes &amp;
+" becomes &quot;
+' becomes &#x27;
+```
+
+JavaScript Context:
+```javascript
+// Use JSON.stringify or proper escaping
+const userInput = "user's input";
+const safe = JSON.stringify(userInput);
+```
+
+URL Context:
+```javascript
+const param = encodeURIComponent(userInput);
+const url = `https://example.com/search?q=${param}`;
+```

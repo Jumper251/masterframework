@@ -1,0 +1,397 @@
+CWE-259: Use of Hard-coded Password
+
+Description
+The product contains a hard-coded password, which it uses for its own inbound authentication or for outbound communication to external components.
+
+Hard-coded passwords are one of the most dangerous vulnerabilities because they are difficult to detect and fix after deployment. A hard-coded password typically involves a developer placing a password or cryptographic key directly in the source code, usually for:
+- Default administrative accounts
+- Database connection strings
+- API keys and tokens
+- Service-to-service authentication
+- Backup or maintenance accounts
+
+This weakness makes it easier for attackers who gain access to the source code, binary, or decompiled application to authenticate and gain unauthorized access to the system or connected resources.
+
+Extended Description
+Hard-coded credentials are commonly found in:
+- Configuration files committed to version control
+- Mobile applications that can be decompiled
+- Embedded systems firmware
+- Web applications with credentials in JavaScript
+- Client-side applications
+- Docker containers and container images
+- Infrastructure as Code (IaC) templates
+
+Common Consequences
+
+Scope: Access Control, Confidentiality, Integrity
+Technical Impact: Gain Privileges or Assume Identity; Read Application Data; Modify Application Data
+
+If hard-coded passwords are used for authentication:
+- Attackers who discover the password can gain unauthorized access
+- All installations of the software share the same password
+- Changing the password requires software updates
+- Password cannot be easily revoked
+- Compromise affects all users of the application
+
+Scope: Confidentiality, Integrity, Availability
+Technical Impact: Execute Unauthorized Code or Commands; Bypass Protection Mechanism
+
+Hard-coded passwords for external services can lead to:
+- Unauthorized access to databases
+- Compromise of connected systems
+- Data breaches across multiple systems
+- Lateral movement in attacks
+
+Potential Mitigations
+
+Phase: Architecture and Design
+Strategy: Separation of Privilege
+- Avoid hard-coding passwords entirely.
+- If authentication is needed, use an external authentication mechanism such as OAuth, SAML, or LDAP.
+- Implement proper credential management using secure vaults or secret management systems.
+
+Phase: Architecture and Design
+Strategy: Least Privilege
+- For outbound authentication credentials, store them outside of the code in configuration files, databases, or secret management systems.
+- Use environment variables for sensitive configuration.
+- Implement proper access controls on configuration files.
+- Use dedicated secret management tools like HashiCorp Vault, AWS Secrets Manager, Azure Key Vault, or Google Secret Manager.
+
+Phase: Implementation
+- Never commit passwords, API keys, or tokens to version control systems.
+- Use .gitignore to exclude configuration files with credentials.
+- Scan repositories for accidentally committed secrets using tools like git-secrets, TruffleHog, or GitGuardian.
+- Rotate credentials immediately if they are accidentally exposed.
+
+Phase: Implementation
+- For first-time installation or deployment, require administrators to set a unique password.
+- Do not ship products with default credentials.
+- Force password change on first login.
+- Implement strong password policies.
+
+Phase: Implementation
+Strategy: Encryption
+- If credentials must be stored in configuration files:
+  * Encrypt them using strong encryption algorithms
+  * Store encryption keys separately and securely
+  * Use key management systems
+  * Implement proper key rotation policies
+
+Phase: Operation
+Strategy: Periodic Key Rotation
+- Regularly rotate all credentials, including:
+  * API keys and tokens
+  * Database passwords
+  * Service account passwords
+  * Encryption keys
+- Implement automated rotation where possible.
+- Monitor for usage of old credentials after rotation.
+
+Phase: Testing
+- Perform regular security audits to identify hard-coded credentials.
+- Use static analysis tools to scan for potential hard-coded passwords.
+- Review all source code, configuration files, and scripts.
+- Check compiled binaries and decompiled code.
+
+Demonstrative Examples
+
+Example 1: Hard-coded Database Password (Bad Code - Python)
+
+```python
+import mysql.connector
+
+def connect_to_database():
+    # Vulnerable: hard-coded password
+    connection = mysql.connector.connect(
+        host="localhost",
+        user="admin",
+        password="MySecretPassword123",  # Hard-coded password!
+        database="mydb"
+    )
+    return connection
+```
+
+Example 1: Fixed Code (Good Code - Python)
+
+```python
+import mysql.connector
+import os
+
+def connect_to_database():
+    # Safe: reading password from environment variable
+    connection = mysql.connector.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database=os.getenv("DB_NAME")
+    )
+    return connection
+
+# Set environment variables before running:
+# export DB_USER=admin
+# export DB_PASSWORD=MySecretPassword123
+# export DB_NAME=mydb
+```
+
+Example 2: Hard-coded API Key (Bad Code - JavaScript)
+
+```javascript
+// Vulnerable: API key in source code
+const API_KEY = 'sk-1234567890abcdefghijklmnop';
+
+function fetchData() {
+    return fetch('https://api.example.com/data', {
+        headers: {
+            'Authorization': `Bearer ${API_KEY}`
+        }
+    });
+}
+```
+
+Example 2: Fixed Code (Good Code - JavaScript/Node.js)
+
+```javascript
+// Safe: reading from environment variable
+require('dotenv').config();
+
+const API_KEY = process.env.API_KEY;
+
+if (!API_KEY) {
+    throw new Error('API_KEY environment variable is required');
+}
+
+function fetchData() {
+    return fetch('https://api.example.com/data', {
+        headers: {
+            'Authorization': `Bearer ${API_KEY}`
+        }
+    });
+}
+
+// .env file (not committed to git):
+// API_KEY=sk-1234567890abcdefghijklmnop
+```
+
+Example 3: Hard-coded Admin Password (Bad Code - Java)
+
+```java
+public class UserAuthentication {
+    // Vulnerable: hard-coded admin credentials
+    private static final String ADMIN_USERNAME = "admin";
+    private static final String ADMIN_PASSWORD = "admin123";
+    
+    public boolean authenticate(String username, String password) {
+        if (username.equals(ADMIN_USERNAME) && 
+            password.equals(ADMIN_PASSWORD)) {
+            return true;
+        }
+        // Check against database for other users
+        return checkDatabase(username, password);
+    }
+}
+```
+
+Example 3: Fixed Code (Good Code - Java)
+
+```java
+import java.util.Properties;
+import java.io.FileInputStream;
+
+public class UserAuthentication {
+    private Properties config;
+    
+    public UserAuthentication() throws Exception {
+        // Load configuration from external file
+        config = new Properties();
+        config.load(new FileInputStream("config.properties"));
+    }
+    
+    public boolean authenticate(String username, String password) {
+        // All users authenticated through database
+        // No hard-coded credentials
+        return checkDatabase(username, password);
+    }
+    
+    private boolean checkDatabase(String username, String password) {
+        // Use credentials from configuration
+        String dbUser = config.getProperty("db.username");
+        String dbPass = config.getProperty("db.password");
+        // Database authentication logic
+        return true;
+    }
+}
+```
+
+Example 4: Hard-coded SSH Key (Bad Code - Python)
+
+```python
+import paramiko
+
+def connect_to_server():
+    # Vulnerable: hard-coded private key
+    private_key = """-----BEGIN RSA PRIVATE KEY-----
+MIIEpAIBAAKCAQEA1234567890abcdefg...
+... (full private key) ...
+-----END RSA PRIVATE KEY-----"""
+    
+    key = paramiko.RSAKey.from_private_key(private_key)
+    client = paramiko.SSHClient()
+    client.connect('server.example.com', username='admin', pkey=key)
+    return client
+```
+
+Example 4: Fixed Code (Good Code - Python)
+
+```python
+import paramiko
+import os
+
+def connect_to_server():
+    # Safe: reading key from file with proper permissions
+    key_path = os.path.expanduser('~/.ssh/id_rsa')
+    key = paramiko.RSAKey.from_private_key_file(key_path)
+    
+    client = paramiko.SSHClient()
+    client.connect(
+        hostname=os.getenv('SSH_HOST'),
+        username=os.getenv('SSH_USER'),
+        pkey=key
+    )
+    return client
+```
+
+Example 5: Embedded Secret in Mobile App (Bad Code - Swift)
+
+```swift
+// Vulnerable: API secret embedded in iOS app
+class APIClient {
+    let apiSecret = "my-secret-api-key-12345"
+    
+    func makeRequest() {
+        let url = URL(string: "https://api.example.com/data")!
+        var request = URLRequest(url: url)
+        request.addValue(apiSecret, forHTTPHeaderField: "X-API-Secret")
+        // Make request...
+    }
+}
+```
+
+Example 5: Fixed Code (Good Code - Swift)
+
+```swift
+// Better: Use keychain and backend token exchange
+import Security
+
+class APIClient {
+    func makeRequest() {
+        guard let apiSecret = getSecretFromKeychain(key: "api_secret") else {
+            print("API secret not found")
+            return
+        }
+        
+        let url = URL(string: "https://api.example.com/data")!
+        var request = URLRequest(url: url)
+        request.addValue(apiSecret, forHTTPHeaderField: "X-API-Secret")
+        // Make request...
+    }
+    
+    private func getSecretFromKeychain(key: String) -> String? {
+        // Retrieve from iOS Keychain
+        // Secret should be obtained via secure backend authentication
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true
+        ]
+        
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let secret = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        
+        return secret
+    }
+}
+```
+
+Example 6: Docker Container with Secrets (Bad Practice)
+
+```dockerfile
+# Vulnerable: hard-coding secrets in Dockerfile
+FROM python:3.9
+WORKDIR /app
+ENV DATABASE_PASSWORD="MySecretPassword123"
+ENV API_KEY="sk-1234567890"
+COPY . /app
+RUN pip install -r requirements.txt
+CMD ["python", "app.py"]
+```
+
+Example 6: Fixed (Good Practice - Docker)
+
+```dockerfile
+# Safe: using build arguments and secrets
+FROM python:3.9
+WORKDIR /app
+COPY . /app
+RUN pip install -r requirements.txt
+CMD ["python", "app.py"]
+
+# Run with:
+# docker run -e DATABASE_PASSWORD="..." -e API_KEY="..." myapp
+# Or use Docker secrets:
+# docker secret create db_password db_password.txt
+```
+
+Using Secret Management Services
+
+AWS Secrets Manager (Python):
+```python
+import boto3
+import json
+
+def get_secret(secret_name):
+    client = boto3.client('secretsmanager', region_name='us-east-1')
+    response = client.get_secret_value(SecretId=secret_name)
+    secret = json.loads(response['SecretString'])
+    return secret
+
+# Usage
+db_credentials = get_secret('myapp/database')
+db_password = db_credentials['password']
+```
+
+HashiCorp Vault (Python):
+```python
+import hvac
+
+def get_secret_from_vault(secret_path):
+    client = hvac.Client(url='https://vault.example.com:8200')
+    client.token = os.getenv('VAULT_TOKEN')
+    
+    secret = client.secrets.kv.v2.read_secret_version(path=secret_path)
+    return secret['data']['data']
+
+# Usage
+credentials = get_secret_from_vault('myapp/database')
+db_password = credentials['password']
+```
+
+Azure Key Vault (C#):
+```csharp
+using Azure.Identity;
+using Azure.Security.KeyVault.Secrets;
+
+var client = new SecretClient(
+    new Uri("https://myvault.vault.azure.net/"),
+    new DefaultAzureCredential()
+);
+
+KeyVaultSecret secret = client.GetSecret("DatabasePassword");
+string password = secret.Value;
+```

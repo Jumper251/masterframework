@@ -1,0 +1,398 @@
+CWE-330: Use of Insufficiently Random Values
+
+Description
+The product uses insufficiently random numbers or values in a security context that depends on unpredictable numbers.
+
+When product generates predictable values in a context requiring unpredictability, it may be possible for an attacker to guess the next value that will be generated, and use this guess to impersonate another user or access sensitive information.
+
+This weakness is especially dangerous when used in security-critical contexts such as:
+- Session identifiers and tokens
+- Cryptographic keys and initialization vectors (IVs)
+- Password reset tokens
+- CSRF tokens
+- Random file names for temporary files
+- Nonces for cryptographic operations
+- Account IDs or transaction IDs
+- One-time passwords (OTP)
+
+Extended Description
+Computers are deterministic machines, and truly random values are difficult to generate. Many applications use pseudo-random number generators (PRNGs) which are algorithms that generate sequences of numbers that approximate the properties of random numbers. However, standard PRNGs are not suitable for security purposes because:
+
+- They are seeded with predictable values (like system time)
+- Their state can be determined or predicted
+- They produce the same sequence given the same seed
+- They may have limited entropy
+
+For security-sensitive operations, cryptographically secure pseudo-random number generators (CSPRNGs) must be used. These are designed to be unpredictable even to attackers who can observe many outputs.
+
+Common Consequences
+
+Scope: Access Control, Confidentiality
+Technical Impact: Bypass Protection Mechanism, Read Application Data
+
+If random values are used for authentication or access control:
+- Session hijacking through predictable session IDs
+- Account takeover via predictable tokens
+- CSRF token prediction
+- Password reset token guessing
+
+Scope: Confidentiality, Integrity
+Technical Impact: Read Application Data, Modify Application Data
+
+For cryptographic operations:
+- Predictable cryptographic keys can be broken
+- Predictable IVs can leak plaintext information
+- Predictable nonces can allow replay attacks
+
+Scope: Access Control
+Technical Impact: Gain Privileges or Assume Identity
+
+- Predictable user IDs can allow enumeration
+- Predictable file names can lead to information disclosure
+- Predictable one-time passwords can be guessed
+
+Potential Mitigations
+
+Phase: Architecture and Design, Implementation
+Strategy: Use Cryptographically Secure Random Number Generators
+- Use CSPRNGs provided by your platform or language:
+  * Python: secrets module (not random module)
+  * Java: SecureRandom class (not Random)
+  * C/C++: /dev/urandom or CryptGenRandom
+  * JavaScript (Node.js): crypto.randomBytes()
+  * PHP: random_bytes() or random_int()
+  * .NET: RNGCryptoServiceProvider or RandomNumberGenerator
+  * Go: crypto/rand package
+
+Phase: Implementation
+Strategy: Proper Seeding
+- Ensure that CSPRNGs are properly seeded with sufficient entropy.
+- Do not use predictable values like current time, process ID, or sequential counters as seeds.
+- Most modern CSPRNGs handle seeding automatically from OS entropy sources.
+
+Phase: Implementation
+Strategy: Sufficient Length
+- Ensure random values are long enough to resist brute-force attacks.
+- Session tokens: at least 128 bits (16 bytes)
+- Cryptographic keys: appropriate for algorithm (128-256 bits)
+- Password reset tokens: at least 256 bits (32 bytes)
+
+Phase: Implementation
+- Never use the same random value for multiple security operations.
+- Generate a new random value for each session, transaction, or operation.
+- Do not reuse initialization vectors (IVs) or nonces.
+
+Phase: Testing
+- Test random number generators for statistical randomness.
+- Verify that outputs are not predictable.
+- Check that sufficient entropy is available on the system.
+
+Demonstrative Examples
+
+Example 1: Predictable Session IDs (Bad Code - Python)
+
+```python
+import random
+import time
+
+def generate_session_id():
+    # Vulnerable: using standard random module with time seed
+    random.seed(time.time())
+    session_id = random.randint(100000, 999999)
+    return str(session_id)
+
+# Session IDs can be predicted if attacker knows approximate time
+```
+
+Example 1: Fixed Code (Good Code - Python)
+
+```python
+import secrets
+
+def generate_session_id():
+    # Safe: using secrets module for cryptographically secure randomness
+    # Generates 32 bytes (256 bits) of random data, encoded as hex
+    session_id = secrets.token_hex(32)
+    return session_id
+
+# Alternative: URL-safe token
+def generate_url_safe_token():
+    return secrets.token_urlsafe(32)
+```
+
+Example 2: Weak Random Password Reset Token (Bad Code - PHP)
+
+```php
+<?php
+// Vulnerable: using mt_rand which is not cryptographically secure
+function generate_reset_token() {
+    $token = '';
+    for ($i = 0; $i < 32; $i++) {
+        $token .= chr(mt_rand(97, 122)); // lowercase letters
+    }
+    return $token;
+}
+?>
+```
+
+Example 2: Fixed Code (Good Code - PHP)
+
+```php
+<?php
+// Safe: using random_bytes for cryptographically secure random
+function generate_reset_token() {
+    // Generate 32 bytes of random data and encode as hex
+    $random_bytes = random_bytes(32);
+    $token = bin2hex($random_bytes);
+    return $token;
+}
+
+// Alternative using random_int for numbers
+function generate_numeric_code() {
+    // Generate 6-digit code
+    return random_int(100000, 999999);
+}
+?>
+```
+
+Example 3: Predictable Filenames (Bad Code - Java)
+
+```java
+import java.util.Random;
+
+public class FileHandler {
+    // Vulnerable: predictable random filename
+    public String generateTempFilename() {
+        Random rand = new Random();
+        int randomNum = rand.nextInt(100000);
+        return "temp_" + randomNum + ".txt";
+    }
+}
+```
+
+Example 3: Fixed Code (Good Code - Java)
+
+```java
+import java.security.SecureRandom;
+import java.util.Base64;
+
+public class FileHandler {
+    // Safe: cryptographically secure random filename
+    public String generateTempFilename() {
+        SecureRandom secureRandom = new SecureRandom();
+        byte[] randomBytes = new byte[16];
+        secureRandom.nextBytes(randomBytes);
+        
+        String randomString = Base64.getUrlEncoder()
+                                    .withoutPadding()
+                                    .encodeToString(randomBytes);
+        return "temp_" + randomString + ".txt";
+    }
+}
+```
+
+Example 4: Insecure Random in JavaScript (Bad Code)
+
+```javascript
+// Vulnerable: Math.random() is not cryptographically secure
+function generateToken() {
+    return Math.random().toString(36).substring(2, 15) +
+           Math.random().toString(36).substring(2, 15);
+}
+
+function generateSessionId() {
+    return Math.floor(Math.random() * 1000000);
+}
+```
+
+Example 4: Fixed Code (Good Code - Node.js)
+
+```javascript
+const crypto = require('crypto');
+
+// Safe: using crypto.randomBytes
+function generateToken() {
+    return crypto.randomBytes(32).toString('hex');
+}
+
+function generateSessionId() {
+    return crypto.randomBytes(16).toString('base64');
+}
+
+// For browser (Web Crypto API)
+async function generateTokenBrowser() {
+    const array = new Uint8Array(32);
+    crypto.getRandomValues(array);
+    return Array.from(array, byte => 
+        byte.toString(16).padStart(2, '0')).join('');
+}
+```
+
+Example 5: Weak CSRF Token (Bad Code - C#)
+
+```csharp
+using System;
+
+public class TokenGenerator 
+{
+    // Vulnerable: using Random class
+    public string GenerateCSRFToken() 
+    {
+        Random random = new Random();
+        return random.Next(100000, 999999).ToString();
+    }
+}
+```
+
+Example 5: Fixed Code (Good Code - C#)
+
+```csharp
+using System;
+using System.Security.Cryptography;
+
+public class TokenGenerator 
+{
+    // Safe: using RNGCryptoServiceProvider
+    public string GenerateCSRFToken() 
+    {
+        using (var rng = new RNGCryptoServiceProvider()) 
+        {
+            byte[] tokenData = new byte[32];
+            rng.GetBytes(tokenData);
+            return Convert.ToBase64String(tokenData);
+        }
+    }
+    
+    // .NET Core / .NET 5+ alternative
+    public string GenerateCSRFTokenModern() 
+    {
+        return Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    }
+}
+```
+
+Example 6: Predictable Cryptographic Key (Bad Code - Python)
+
+```python
+import random
+from Crypto.Cipher import AES
+
+# Vulnerable: using random for cryptographic key
+def encrypt_data(plaintext):
+    key = bytes([random.randint(0, 255) for _ in range(32)])
+    cipher = AES.new(key, AES.MODE_GCM)
+    ciphertext, tag = cipher.encrypt_and_digest(plaintext.encode())
+    return ciphertext, tag, cipher.nonce
+```
+
+Example 6: Fixed Code (Good Code - Python)
+
+```python
+import secrets
+from Crypto.Cipher import AES
+
+# Safe: using secrets module
+def encrypt_data(plaintext):
+    key = secrets.token_bytes(32)  # 256-bit key
+    cipher = AES.new(key, AES.MODE_GCM)
+    ciphertext, tag = cipher.encrypt_and_digest(plaintext.encode())
+    return ciphertext, tag, cipher.nonce, key
+
+# For storing the key securely
+def generate_encryption_key():
+    return secrets.token_bytes(32)
+```
+
+Example 7: Weak OTP Generation (Bad Code - Go)
+
+```go
+package main
+
+import (
+    "math/rand"
+    "time"
+)
+
+// Vulnerable: using math/rand
+func generateOTP() string {
+    rand.Seed(time.Now().UnixNano())
+    otp := rand.Intn(1000000)
+    return fmt.Sprintf("%06d", otp)
+}
+```
+
+Example 7: Fixed Code (Good Code - Go)
+
+```go
+package main
+
+import (
+    "crypto/rand"
+    "fmt"
+    "math/big"
+)
+
+// Safe: using crypto/rand
+func generateOTP() (string, error) {
+    // Generate random number between 0 and 999999
+    max := big.NewInt(1000000)
+    n, err := rand.Int(rand.Reader, max)
+    if err != nil {
+        return "", err
+    }
+    return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+// Alternative: generate random bytes
+func generateOTPBytes() (string, error) {
+    bytes := make([]byte, 3)
+    _, err := rand.Read(bytes)
+    if err != nil {
+        return "", err
+    }
+    
+    // Convert to 6-digit number
+    num := (int(bytes[0]) << 16) | (int(bytes[1]) << 8) | int(bytes[2])
+    otp := num % 1000000
+    return fmt.Sprintf("%06d", otp), nil
+}
+```
+
+Comparison of Random Functions
+
+Insecure (DO NOT USE for security):
+```
+Python:      random.random(), random.randint()
+Java:        java.util.Random
+JavaScript:  Math.random()
+PHP:         rand(), mt_rand()
+C/C++:       rand(), srand()
+C#:          System.Random
+Go:          math/rand
+Ruby:        rand()
+```
+
+Secure (USE for security):
+```
+Python:      secrets module
+Java:        java.security.SecureRandom
+JavaScript:  crypto.randomBytes() (Node.js), crypto.getRandomValues() (Browser)
+PHP:         random_bytes(), random_int()
+C/C++:       /dev/urandom, CryptGenRandom, BCryptGenRandom
+C#:          RNGCryptoServiceProvider, RandomNumberGenerator
+Go:          crypto/rand
+Ruby:        SecureRandom
+```
+
+Best Practices
+
+1. Always use CSPRNGs for security contexts
+2. Generate sufficiently long random values (>=128 bits for tokens)
+3. Never reuse random values across security contexts
+4. Don't use predictable seeds
+5. Validate that sufficient entropy is available
+6. Use URL-safe encoding for tokens used in URLs
+7. Store sensitive random values (like keys) securely
+8. Implement rate limiting to prevent brute-force guessing
+9. Use random values with limited lifetime when possible
+10. Monitor for entropy exhaustion on servers

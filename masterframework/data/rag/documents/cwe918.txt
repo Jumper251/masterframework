@@ -1,0 +1,501 @@
+CWE-918: Server-Side Request Forgery (SSRF)
+
+Description
+The web server receives a URL or similar request from an upstream component and retrieves the contents of this URL, but it does not sufficiently ensure that the request is being sent to the expected destination.
+
+Server-Side Request Forgery (SSRF) vulnerabilities occur when an attacker can cause a server-side application to make HTTP requests to an arbitrary domain of the attacker's choosing. This allows attackers to:
+- Access internal services and resources that are not directly accessible from the internet
+- Bypass firewall rules and access control lists (ACLs)
+- Scan internal networks and enumerate services
+- Access cloud metadata services
+- Exfiltrate sensitive data
+- Perform port scanning of internal hosts
+- Interact with internal systems using various protocols (HTTP, FTP, file://, etc.)
+
+SSRF attacks exploit the trust relationship between the server and internal services, essentially using the vulnerable server as a proxy to access protected resources.
+
+Extended Description
+SSRF vulnerabilities are particularly dangerous in cloud environments where:
+- Metadata services (e.g., AWS EC2 metadata at http://169.254.169.254/) expose sensitive information like credentials, keys, and configuration
+- Internal services assume requests from the server are trusted
+- Network segmentation relies on IP-based access controls
+
+Common vulnerable functionality includes:
+- URL fetchers (webhooks, RSS readers, link previews)
+- File upload from URL features
+- PDF generators that fetch remote resources
+- Image processing services
+- API integrations that accept URLs
+- Web scrapers and crawlers
+- Document converters
+
+Common Consequences
+
+Scope: Confidentiality, Integrity, Availability
+Technical Impact: Read Application Data, Execute Unauthorized Code, Bypass Protection Mechanism
+
+SSRF can lead to:
+- Access to internal services (databases, admin panels, management interfaces)
+- Reading local files via file:// protocol
+- Cloud metadata exposure (AWS, Azure, GCP credentials)
+- Internal network scanning and enumeration
+- Bypass of IP-based authentication
+- Denial of Service by targeting internal services
+- Remote code execution in vulnerable internal services
+- Data exfiltration through DNS or HTTP channels
+
+Potential Mitigations
+
+Phase: Architecture and Design
+Strategy: Network Segmentation
+- Segment critical internal services on separate networks.
+- Use a proxy or intermediary service for external URL requests.
+- Implement network-level controls to restrict which services the application server can access.
+- Deploy application servers in DMZ with restricted access to internal networks.
+
+Phase: Implementation
+Strategy: Input Validation and Allowlisting
+- Use strict allowlists of permitted domains, protocols, and ports.
+- Validate and sanitize all user-supplied URLs.
+- Only allow HTTP/HTTPS protocols, block file://, gopher://, ftp://, etc.
+- Verify that resolved IP addresses are not in private ranges (RFC 1918).
+- Check both the initial URL and any redirects.
+
+Phase: Implementation
+Strategy: DNS Validation
+- Resolve hostnames before making requests.
+- Block requests to private IP ranges: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
+- Block localhost and loopback: 127.0.0.0/8, ::1
+- Block link-local addresses: 169.254.0.0/16
+- Block cloud metadata IPs: 169.254.169.254
+- Be aware of DNS rebinding attacks - validate after resolution but before connection.
+
+Phase: Implementation
+Strategy: Disable Unnecessary Features
+- Disable redirects when making HTTP requests.
+- Set timeouts for all external requests.
+- Limit response size to prevent resource exhaustion.
+- Disable support for unnecessary protocols and URL schemes.
+
+Phase: Architecture and Design
+Strategy: Least Privilege
+- Run the application with minimal network permissions.
+- Use separate service accounts with restricted access.
+- Implement egress filtering to control outbound connections.
+- Use service meshes or network policies to enforce communication rules.
+
+Phase: Operation
+Strategy: Monitoring and Detection
+- Log all external URL requests with source and destination.
+- Monitor for requests to internal IP ranges.
+- Alert on requests to cloud metadata services.
+- Implement rate limiting on URL fetching features.
+
+Demonstrative Examples
+
+Example 1: Basic SSRF via URL Parameter (Bad Code - Python/Flask)
+
+```python
+from flask import Flask, request
+import requests
+
+app = Flask(__name__)
+
+@app.route('/fetch')
+def fetch_url():
+    # Vulnerable: directly using user-provided URL
+    url = request.args.get('url')
+    response = requests.get(url)
+    return response.text
+
+# Attacker can access internal services:
+# /fetch?url=http://localhost:8080/admin
+# /fetch?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/
+# /fetch?url=file:///etc/passwd
+```
+
+Example 1: Fixed Code (Good Code - Python/Flask)
+
+```python
+from flask import Flask, request, abort
+import requests
+from urllib.parse import urlparse
+import ipaddress
+import socket
+
+app = Flask(__name__)
+
+# Allowlist of permitted domains
+ALLOWED_DOMAINS = ['api.example.com', 'cdn.example.com']
+
+def is_private_ip(ip):
+    """Check if IP is in private range"""
+    try:
+        ip_obj = ipaddress.ip_address(ip)
+        return ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local
+    except ValueError:
+        return True
+
+def validate_url(url):
+    """Validate URL against SSRF attacks"""
+    try:
+        parsed = urlparse(url)
+        
+        # Only allow HTTP/HTTPS
+        if parsed.scheme not in ['http', 'https']:
+            return False
+        
+        # Check domain allowlist
+        if parsed.hostname not in ALLOWED_DOMAINS:
+            return False
+        
+        # Resolve hostname and check if it's a private IP
+        try:
+            ip = socket.gethostbyname(parsed.hostname)
+            if is_private_ip(ip):
+                return False
+        except socket.gaierror:
+            return False
+        
+        return True
+    except Exception:
+        return False
+
+@app.route('/fetch')
+def fetch_url():
+    url = request.args.get('url')
+    
+    if not url or not validate_url(url):
+        abort(400, 'Invalid URL')
+    
+    try:
+        # Disable redirects and set timeout
+        response = requests.get(
+            url,
+            allow_redirects=False,
+            timeout=5,
+            headers={'User-Agent': 'MyApp/1.0'}
+        )
+        return response.text[:10000]  # Limit response size
+    except requests.exceptions.RequestException as e:
+        abort(500, 'Request failed')
+```
+
+Example 2: SSRF in Image Fetcher (Bad Code - Node.js)
+
+```javascript
+const express = require('express');
+const axios = require('axios');
+const app = express();
+
+// Vulnerable: fetches image from any URL
+app.get('/image-proxy', async (req, res) => {
+    const imageUrl = req.query.url;
+    
+    try {
+        const response = await axios.get(imageUrl, {
+            responseType: 'arraybuffer'
+        });
+        res.set('Content-Type', 'image/jpeg');
+        res.send(response.data);
+    } catch (error) {
+        res.status(500).send('Error fetching image');
+    }
+});
+
+// Attacker exploitation:
+// /image-proxy?url=http://169.254.169.254/latest/meta-data/
+// /image-proxy?url=http://localhost:6379/  (Redis)
+// /image-proxy?url=http://internal-admin.local/
+```
+
+Example 2: Fixed Code (Good Code - Node.js)
+
+```javascript
+const express = require('express');
+const axios = require('axios');
+const { URL } = require('url');
+const dns = require('dns').promises;
+const ipaddr = require('ipaddr.js');
+
+const app = express();
+
+const ALLOWED_DOMAINS = ['images.example.com', 'cdn.example.com'];
+const BLOCKED_IPS = ['169.254.169.254', '0.0.0.0'];
+
+async function validateUrl(urlString) {
+    try {
+        const url = new URL(urlString);
+        
+        // Check protocol
+        if (!['http:', 'https:'].includes(url.protocol)) {
+            return false;
+        }
+        
+        // Check domain allowlist
+        if (!ALLOWED_DOMAINS.includes(url.hostname)) {
+            return false;
+        }
+        
+        // Resolve DNS and check IP
+        const addresses = await dns.resolve4(url.hostname);
+        for (const addr of addresses) {
+            const ip = ipaddr.parse(addr);
+            
+            // Block private IPs
+            if (ip.range() === 'private' || 
+                ip.range() === 'loopback' || 
+                ip.range() === 'linkLocal' ||
+                BLOCKED_IPS.includes(addr)) {
+                return false;
+            }
+        }
+        
+        return true;
+    } catch (error) {
+        return false;
+    }
+}
+
+app.get('/image-proxy', async (req, res) => {
+    const imageUrl = req.query.url;
+    
+    if (!imageUrl || !(await validateUrl(imageUrl))) {
+        return res.status(400).send('Invalid URL');
+    }
+    
+    try {
+        const response = await axios.get(imageUrl, {
+            responseType: 'arraybuffer',
+            maxRedirects: 0,  // Disable redirects
+            timeout: 5000,
+            maxContentLength: 5 * 1024 * 1024,  // 5MB limit
+            headers: {
+                'User-Agent': 'ImageProxy/1.0'
+            }
+        });
+        
+        // Verify content type
+        const contentType = response.headers['content-type'];
+        if (!contentType || !contentType.startsWith('image/')) {
+            return res.status(400).send('Invalid content type');
+        }
+        
+        res.set('Content-Type', contentType);
+        res.send(response.data);
+    } catch (error) {
+        res.status(500).send('Error fetching image');
+    }
+});
+```
+
+Example 3: SSRF in Webhook Handler (Bad Code - Java)
+
+```java
+import java.net.URL;
+import java.net.HttpURLConnection;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+
+public class WebhookHandler {
+    // Vulnerable: no validation of webhook URL
+    public String callWebhook(String webhookUrl) throws Exception {
+        URL url = new URL(webhookUrl);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("POST");
+        
+        BufferedReader in = new BufferedReader(
+            new InputStreamReader(conn.getInputStream())
+        );
+        String inputLine;
+        StringBuilder content = new StringBuilder();
+        while ((inputLine = in.readLine()) != null) {
+            content.append(inputLine);
+        }
+        in.close();
+        conn.disconnect();
+        
+        return content.toString();
+    }
+}
+```
+
+Example 3: Fixed Code (Good Code - Java)
+
+```java
+import java.net.URL;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.Arrays;
+import java.util.List;
+
+public class WebhookHandler {
+    private static final List<String> ALLOWED_DOMAINS = Arrays.asList(
+        "webhooks.example.com",
+        "api.partner.com"
+    );
+    
+    private static final int TIMEOUT = 5000;
+    private static final int MAX_SIZE = 1024 * 1024; // 1MB
+    
+    private boolean isPrivateIP(InetAddress addr) {
+        return addr.isLoopbackAddress() || 
+               addr.isLinkLocalAddress() || 
+               addr.isSiteLocalAddress() ||
+               addr.isAnyLocalAddress();
+    }
+    
+    private boolean validateUrl(String urlString) {
+        try {
+            URL url = new URL(urlString);
+            
+            // Check protocol
+            if (!url.getProtocol().equals("https")) {
+                return false;
+            }
+            
+            // Check domain allowlist
+            String host = url.getHost();
+            if (!ALLOWED_DOMAINS.contains(host)) {
+                return false;
+            }
+            
+            // Resolve and check IP
+            InetAddress addr = InetAddress.getByName(host);
+            if (isPrivateIP(addr)) {
+                return false;
+            }
+            
+            // Check for metadata service
+            if (addr.getHostAddress().equals("169.254.169.254")) {
+                return false;
+            }
+            
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    
+    public String callWebhook(String webhookUrl) throws Exception {
+        if (!validateUrl(webhookUrl)) {
+            throw new SecurityException("Invalid webhook URL");
+        }
+        
+        URL url = new URL(webhookUrl);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        
+        // Security settings
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(TIMEOUT);
+        conn.setReadTimeout(TIMEOUT);
+        conn.setInstanceFollowRedirects(false); // Disable redirects
+        conn.setRequestProperty("User-Agent", "WebhookClient/1.0");
+        
+        // Read response with size limit
+        BufferedReader in = new BufferedReader(
+            new InputStreamReader(conn.getInputStream())
+        );
+        String inputLine;
+        StringBuilder content = new StringBuilder();
+        int totalSize = 0;
+        
+        while ((inputLine = in.readLine()) != null) {
+            totalSize += inputLine.length();
+            if (totalSize > MAX_SIZE) {
+                throw new SecurityException("Response too large");
+            }
+            content.append(inputLine);
+        }
+        
+        in.close();
+        conn.disconnect();
+        
+        return content.toString();
+    }
+}
+```
+
+Example 4: SSRF in PDF Generator (Bad Code - Python)
+
+```python
+from flask import Flask, request, send_file
+import pdfkit
+
+app = Flask(__name__)
+
+@app.route('/generate-pdf')
+def generate_pdf():
+    # Vulnerable: generates PDF from any URL
+    url = request.args.get('url')
+    pdf = pdfkit.from_url(url, False)
+    return send_file(pdf, mimetype='application/pdf')
+
+# Attacker can use this to access internal resources:
+# /generate-pdf?url=http://localhost:8080/admin
+# /generate-pdf?url=http://internal-api/sensitive-data
+```
+
+Example 4: Fixed Code (Good Code - Python)
+
+```python
+from flask import Flask, request, send_file, abort
+import pdfkit
+from urllib.parse import urlparse
+import ipaddress
+import socket
+
+app = Flask(__name__)
+
+ALLOWED_DOMAINS = ['public.example.com', 'blog.example.com']
+
+def validate_pdf_url(url):
+    """Validate URL for PDF generation"""
+    try:
+        parsed = urlparse(url)
+        
+        # Only HTTPS
+        if parsed.scheme != 'https':
+            return False
+        
+        # Check allowlist
+        if parsed.hostname not in ALLOWED_DOMAINS:
+            return False
+        
+        # Resolve and validate IP
+        ip = socket.gethostbyname(parsed.hostname)
+        ip_obj = ipaddress.ip_address(ip)
+        
+        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local:
+            return False
+        
+        # Block cloud metadata
+        if ip == '169.254.169.254':
+            return False
+        
+        return True
+    except Exception:
+        return False
+
+@app.route('/generate-pdf')
+def generate_pdf():
+    url = request.args.get('url')
+    
+    if not url or not validate_pdf_url(url):
+        abort(400, 'Invalid URL')
+    
+    try:
+        # Configure pdfkit with restrictions
+        options = {
+            'enable-local-file-access': False,
+            'load-error-handling': 'ignore',
+            'javascript-delay': 0
+        }
+        
+        pdf = pdfkit.from_url(url, False, options=options)
+        return send_file(pdf, mimetype='application/pdf')
+    except Exception as e:
+        abort(500, 'PDF generation failed')
+```

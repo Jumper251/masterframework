@@ -1,0 +1,431 @@
+CWE-489: Active Debug Code
+
+Description
+The product is deployed to production with debugging code still enabled or active, which can create unintended entry points or expose sensitive information.
+
+Debug code, also known as leftover debug code, is code that was used during development to help diagnose issues, but was not removed before the application was deployed to production. This includes:
+- Debug print/log statements
+- Test accounts and backdoors  
+- Development-only endpoints
+- Verbose error messages
+- Stack traces
+- Debug flags and modes
+- Diagnostic functions
+- Testing interfaces
+- Development tools and utilities
+
+When debug code is left active in production, it can:
+- Expose sensitive information about the system architecture
+- Reveal internal application logic
+- Provide unauthorized access through test accounts
+- Allow bypassing of security controls
+- Leak credentials, API keys, or other secrets
+- Enable functionality that should not be available
+
+Extended Description
+During development, programmers often add temporary code to help debug their applications. This might include:
+- Detailed logging of variable values and program state
+- Test users with known credentials
+- Special modes that bypass authentication or authorization
+- Database query logging
+- API debugging endpoints
+- Error messages with full stack traces
+- Hard-coded test data
+- Backdoor access methods
+
+While useful during development, this code should never make it to production. However, it often does due to:
+- Rushed deployments
+- Lack of code review
+- Inadequate testing processes
+- Poor version control practices
+- Misconfigured build systems
+- Forgotten debug flags
+
+Common Consequences
+
+Scope: Confidentiality
+Technical Impact: Read Application Data, Read Source Code
+
+Active debug code can expose:
+- Internal application structure and logic
+- File paths and directory structure
+- Database schema and queries
+- Configuration details
+- User data and credentials
+- API keys and secrets
+- Source code snippets in stack traces
+
+Scope: Access Control, Authorization
+Technical Impact: Gain Privileges or Assume Identity, Bypass Protection Mechanism
+
+Debug code may provide:
+- Test accounts with elevated privileges
+- Backdoor access mechanisms
+- Ways to bypass authentication
+- Ways to bypass authorization checks
+- Direct database access
+
+Scope: Integrity, Confidentiality, Availability
+Technical Impact: Execute Unauthorized Code or Commands
+
+Debug endpoints might allow:
+- Arbitrary code execution
+- File system access
+- Database manipulation
+- System command execution
+
+Potential Mitigations
+
+Phase: Build and Compilation
+Strategy: Compilation or Build Hardening
+- Use build profiles or configurations to exclude debug code from production builds.
+- Implement preprocessor directives or conditional compilation to remove debug code.
+- Use environment-specific configuration files.
+- Implement automated checks in CI/CD pipelines to detect debug code.
+
+Phase: Implementation
+Strategy: Separation of Concerns
+- Keep debug code separate from production code.
+- Use feature flags or environment variables to control debug functionality.
+- Implement proper logging frameworks instead of debug print statements.
+- Never commit test credentials or backdoors to version control.
+
+Phase: Architecture and Design
+Strategy: Environment Hardening
+- Use different configurations for development, staging, and production.
+- Ensure production environments have debug modes disabled.
+- Remove all test accounts before deployment.
+- Disable verbose error messages in production.
+
+Phase: Testing and Deployment
+- Perform thorough code reviews to identify leftover debug code.
+- Use static analysis tools to detect debug functions and test code.
+- Test application in production-like environment before deployment.
+- Implement checklist for pre-deployment verification.
+
+Phase: Operation and Maintenance
+- Monitor logs for unexpected debug output.
+- Regularly audit application for debug endpoints.
+- Scan for exposed debug interfaces.
+- Review error handling to ensure minimal information disclosure.
+
+Demonstrative Examples
+
+Example 1: Debug Logging in Production (Bad Code - Python)
+
+```python
+import logging
+
+# Vulnerable: debug logging enabled
+logging.basicConfig(level=logging.DEBUG)
+
+def process_payment(card_number, amount):
+    # Debug code that logs sensitive data
+    logging.debug(f"Processing payment - Card: {card_number}, Amount: {amount}")
+    logging.debug(f"Database connection: user={DB_USER}, pass={DB_PASS}")
+    
+    # Process payment
+    result = charge_card(card_number, amount)
+    
+    logging.debug(f"Payment result: {result}")
+    return result
+```
+
+Example 1: Fixed Code (Good Code - Python)
+
+```python
+import logging
+import os
+
+# Safe: use environment-appropriate logging level
+log_level = os.getenv('LOG_LEVEL', 'WARNING')
+logging.basicConfig(level=getattr(logging, log_level))
+
+def process_payment(card_number, amount):
+    # Log only non-sensitive information
+    masked_card = f"****{card_number[-4:]}"
+    logging.info(f"Processing payment - Card ending in: {masked_card}, Amount: {amount}")
+    
+    # Process payment
+    result = charge_card(card_number, amount)
+    
+    # Log outcome without sensitive details
+    logging.info(f"Payment processed successfully: {result.transaction_id}")
+    return result
+```
+
+Example 2: Test Backdoor Account (Bad Code - PHP)
+
+```php
+<?php
+function authenticate($username, $password) {
+    // Vulnerable: test backdoor left in production
+    if ($username === "debug_user" && $password === "test123") {
+        return true; // Always authenticate for debug user
+    }
+    
+    // Normal authentication
+    return check_credentials($username, $password);
+}
+
+function is_admin($username) {
+    // Vulnerable: debug user has admin access
+    if ($username === "debug_user") {
+        return true;
+    }
+    
+    return check_admin_status($username);
+}
+?>
+```
+
+Example 2: Fixed Code (Good Code - PHP)
+
+```php
+<?php
+function authenticate($username, $password) {
+    // Safe: no backdoor accounts
+    return check_credentials($username, $password);
+}
+
+function is_admin($username) {
+    // Safe: proper authorization check
+    return check_admin_status($username);
+}
+?>
+```
+
+Example 3: Debug Endpoint (Bad Code - Node.js/Express)
+
+```javascript
+const express = require('express');
+const app = express();
+
+// Vulnerable: debug endpoint left in production
+app.get('/debug/users', (req, res) => {
+    // Returns all user data including passwords
+    const users = db.query('SELECT * FROM users');
+    res.json(users);
+});
+
+app.get('/debug/config', (req, res) => {
+    // Exposes sensitive configuration
+    res.json({
+        database: process.env.DB_CONNECTION,
+        api_keys: process.env.API_KEYS,
+        secrets: process.env.APP_SECRETS
+    });
+});
+
+// Vulnerable: eval endpoint for debugging
+app.post('/debug/eval', (req, res) => {
+    const code = req.body.code;
+    const result = eval(code);
+    res.json({ result });
+});
+```
+
+Example 3: Fixed Code (Good Code - Node.js/Express)
+
+```javascript
+const express = require('express');
+const app = express();
+
+// Safe: debug endpoints completely removed from production code
+// Or conditionally enabled only in development
+if (process.env.NODE_ENV === 'development') {
+    app.get('/debug/health', (req, res) => {
+        // Limited debug info, no sensitive data
+        res.json({
+            status: 'ok',
+            uptime: process.uptime(),
+            memory: process.memoryUsage().heapUsed
+        });
+    });
+}
+
+// Normal endpoints only
+app.get('/api/users', authenticateToken, (req, res) => {
+    // Proper authentication and authorization
+    // Return only necessary user information
+});
+```
+
+Example 4: Verbose Error Messages (Bad Code - Java)
+
+```java
+public class UserController {
+    // Vulnerable: exposing full stack traces
+    @GetMapping("/user/{id}")
+    public ResponseEntity<?> getUser(@PathVariable Long id) {
+        try {
+            User user = userService.findById(id);
+            return ResponseEntity.ok(user);
+        } catch (Exception e) {
+            // Exposes internal details
+            return ResponseEntity.status(500)
+                .body("Error: " + e.getMessage() + 
+                      "\nStack trace: " + Arrays.toString(e.getStackTrace()));
+        }
+    }
+}
+```
+
+Example 4: Fixed Code (Good Code - Java)
+
+```java
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class UserController {
+    private static final Logger logger = LoggerFactory.getLogger(UserController.class);
+    
+    // Safe: generic error messages, detailed logging only server-side
+    @GetMapping("/user/{id}")
+    public ResponseEntity<?> getUser(@PathVariable Long id) {
+        try {
+            User user = userService.findById(id);
+            return ResponseEntity.ok(user);
+        } catch (Exception e) {
+            // Log detailed error server-side only
+            logger.error("Error retrieving user {}: {}", id, e.getMessage(), e);
+            
+            // Return generic error to client
+            return ResponseEntity.status(500)
+                .body(new ErrorResponse("An error occurred processing your request"));
+        }
+    }
+}
+```
+
+Example 5: Debug Flags (Bad Code - C#)
+
+```csharp
+public class SecurityService 
+{
+    // Vulnerable: debug flag bypasses security
+    private bool DEBUG_MODE = true;
+    
+    public bool AuthorizeAccess(User user, Resource resource) 
+    {
+        if (DEBUG_MODE) 
+        {
+            // Skip all security checks in debug mode
+            return true;
+        }
+        
+        return CheckPermissions(user, resource);
+    }
+    
+    public string GetSensitiveData() 
+    {
+        if (DEBUG_MODE) 
+        {
+            // Expose everything in debug mode
+            return JsonConvert.SerializeObject(GetAllData());
+        }
+        
+        return GetAuthorizedDataOnly();
+    }
+}
+```
+
+Example 5: Fixed Code (Good Code - C#)
+
+```csharp
+public class SecurityService 
+{
+    // Safe: no debug bypass
+    public bool AuthorizeAccess(User user, Resource resource) 
+    {
+        // Always enforce security checks
+        return CheckPermissions(user, resource);
+    }
+    
+    public string GetSensitiveData(User user) 
+    {
+        // Always return only authorized data
+        return GetAuthorizedDataFor(user);
+    }
+}
+```
+
+Example 6: Development Console (Bad Code - React)
+
+```javascript
+// Vulnerable: debug console left in production
+function App() {
+    const [debugMode, setDebugMode] = useState(true);
+    
+    useEffect(() => {
+        if (debugMode) {
+            // Exposes internal state
+            console.log('App state:', store.getState());
+            console.log('API Keys:', process.env.REACT_APP_API_KEY);
+            console.log('User session:', localStorage.getItem('session'));
+        }
+    }, [debugMode]);
+    
+    return (
+        <div>
+            {debugMode && (
+                <div className="debug-panel">
+                    <h3>Debug Info</h3>
+                    <pre>{JSON.stringify(internalState, null, 2)}</pre>
+                    <button onClick={() => resetAllData()}>Reset All</button>
+                </div>
+            )}
+            <MainApp />
+        </div>
+    );
+}
+```
+
+Example 6: Fixed Code (Good Code - React)
+
+```javascript
+// Safe: debug features only in development
+function App() {
+    const isDevelopment = process.env.NODE_ENV === 'development';
+    
+    useEffect(() => {
+        // Only log in development builds
+        if (isDevelopment) {
+            console.log('Running in development mode');
+        }
+    }, []);
+    
+    return (
+        <div>
+            {/* Debug panel completely removed from production builds */}
+            <MainApp />
+        </div>
+    );
+}
+
+// Or use environment-specific builds
+const DebugPanel = process.env.NODE_ENV === 'development' 
+    ? require('./DebugPanel').default 
+    : () => null;
+```
+
+Build Configuration Examples
+
+Webpack (JavaScript):
+```javascript
+// webpack.config.js
+module.exports = {
+    mode: process.env.NODE_ENV || 'production',
+    plugins: [
+        new webpack.DefinePlugin({
+            'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV),
+            '__DEV__': process.env.NODE_ENV !== 'production'
+        })
+    ]
+};
+
+// Usage in code
+if (__DEV__) {
+    console.log('Debug info');
+}
+```
